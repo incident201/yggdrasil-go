@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net"
 	"regexp"
+	"sync"
 
 	"github.com/gologme/log"
 
@@ -31,6 +32,12 @@ type Yggdrasil struct {
 	tun       *tun.TunAdapter // optional
 	log       MobileLogger
 	logger    *log.Logger
+
+	tunnelMu         sync.RWMutex
+	tunnelEnabled    bool
+	tunnelRemoteIP   net.IP
+	tunnelRemotePort uint16
+	tunnelLocalPort  uint16
 }
 
 // StartAutoconfigure starts a node with a randomly generated config
