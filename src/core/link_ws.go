@@ -30,8 +30,9 @@ type linkWSListener struct {
 }
 
 type wsServer struct {
-	ch  chan *linkWSConn
-	ctx context.Context
+	ch            chan *linkWSConn
+	ctx           context.Context
+	acceptOptions *websocket.AcceptOptions
 }
 
 func (l *linkWSListener) Accept() (net.Conn, error) {
@@ -60,9 +61,7 @@ func (s *wsServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		Subprotocols: []string{"ygg-ws"},
-	})
+	c, err := websocket.Accept(w, r, s.acceptOptions)
 	if err != nil {
 		return
 	}
@@ -87,6 +86,25 @@ func (l *links) newLinkWS() *linkWS {
 	return lt
 }
 
+func wsAcceptOptions(url *url.URL) *websocket.AcceptOptions {
+	opts := &websocket.AcceptOptions{
+		Subprotocols: []string{"ygg-ws"},
+	}
+	for _, origin := range url.Query()["origin"] {
+		switch origin {
+		case "":
+			continue
+		case "*":
+			opts.InsecureSkipVerify = true
+			opts.OriginPatterns = nil
+			return opts
+		default:
+			opts.OriginPatterns = append(opts.OriginPatterns, origin)
+		}
+	}
+	return opts
+}
+
 func (l *linkWS) dial(ctx context.Context, url *url.URL, info linkInfo, options linkOptions) (net.Conn, error) {
 	return l.findSuitableIP(url, func(hostname string, ip net.IP, port int) (net.Conn, error) {
 		u := *url
@@ -99,13 +117,17 @@ func (l *linkWS) dial(ctx context.Context, url *url.URL, info linkInfo, options 
 		if err != nil {
 			return nil, err
 		}
+		transport := &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			Dial:                  dialer.Dial, // nolint:staticcheck
+			DialContext:           dialer.DialContext,
+			DisableKeepAlives:     true,
+			ResponseHeaderTimeout: 5 * time.Second,
+		}
+		defer transport.CloseIdleConnections()
 		wsconn, _, err := websocket.Dial(ctx, u.String(), &websocket.DialOptions{
 			HTTPClient: &http.Client{
-				Transport: &http.Transport{
-					Proxy:       http.ProxyFromEnvironment,
-					Dial:        dialer.Dial,
-					DialContext: dialer.DialContext,
-				},
+				Transport: transport,
 			},
 			Subprotocols: []string{"ygg-ws"},
 			Host:         hostname,
@@ -129,8 +151,9 @@ func (l *linkWS) listen(ctx context.Context, url *url.URL, _ string) (net.Listen
 
 	httpServer := &http.Server{
 		Handler: &wsServer{
-			ch:  ch,
-			ctx: ctx,
+			ch:            ch,
+			ctx:           ctx,
+			acceptOptions: wsAcceptOptions(url),
 		},
 		BaseContext:  func(_ net.Listener) context.Context { return ctx },
 		ReadTimeout:  time.Second * 10,

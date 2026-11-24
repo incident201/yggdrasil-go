@@ -211,6 +211,9 @@ func main() {
 		for _, peer := range cfg.Peers {
 			options = append(options, core.Peer{URI: peer})
 		}
+		if cfg.GroupPassword != "" {
+			options = append(options, core.GroupPassword(cfg.GroupPassword))
+		}
 		for intf, peers := range cfg.InterfacePeers {
 			for _, peer := range peers {
 				options = append(options, core.Peer{URI: peer, SourceInterface: intf})
@@ -293,7 +296,7 @@ func main() {
 
 	// Change user if requested
 	if *chuserto != "" {
-		err = chuser(*chuserto)
+		err = chuser(*chuserto, cfg.AdminListen)
 		if err != nil {
 			panic(err)
 		}
@@ -314,10 +317,12 @@ func main() {
 		panic(fmt.Sprintf("pledge: %v: %v", promises, err))
 	}
 
-	if notifyFd != nil && *notifyFd > 0 {
-		f := os.NewFile(uintptr(*notifyFd), "notifyfd")
-		_, _ = f.Write([]byte{0x0a})
-		f.Close()
+	if notifyFd != nil {
+		if nfd := *notifyFd; nfd > 0 && nfd != int(os.Stdout.Fd()) && nfd != int(os.Stderr.Fd()) {
+			f := os.NewFile(uintptr(*notifyFd), "notifyfd")
+			_, _ = f.Write([]byte{0x0a})
+			f.Close()
+		}
 	}
 
 	// Block until we are told to shut down.
