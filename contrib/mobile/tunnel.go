@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync"
 )
 
 const (
@@ -12,6 +13,13 @@ const (
 	udpHeaderLen  = 8
 	udpProto      = 17
 )
+
+var tunnelPacketBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 65535)
+		return &b
+	},
+}
 
 type tunnelTuple struct {
 	localIP    net.IP
@@ -24,10 +32,10 @@ func (m *Yggdrasil) OpenTunnel(remoteAddr string, remotePort int, localPort int)
 	if m.core == nil || m.iprwc == nil {
 		return errors.New("yggdrasil node is not started")
 	}
-	if remotePort < 0 || remotePort > 65535 {
+	if remotePort <= 0 || remotePort > 65535 {
 		return fmt.Errorf("remote port out of range: %d", remotePort)
 	}
-	if localPort < 0 || localPort > 65535 {
+	if localPort <= 0 || localPort > 65535 {
 		return fmt.Errorf("local port out of range: %d", localPort)
 	}
 	ip := net.ParseIP(remoteAddr)
@@ -84,14 +92,20 @@ func (m *Yggdrasil) SendTunnelBuffer(p []byte, length int) error {
 }
 
 func (m *Yggdrasil) RecvTunnelBuffer(buf []byte) (int, error) {
-	tuple, err := m.getTunnelTuple()
-	if err != nil {
+	if _, err := m.getTunnelTuple(); err != nil {
 		return 0, err
 	}
 
-	packetBuf := make([]byte, 65535)
+	bufPtr := tunnelPacketBufPool.Get().(*[]byte)
+	packetBuf := *bufPtr
+	defer tunnelPacketBufPool.Put(bufPtr)
+
 	for {
 		n, err := m.iprwc.Read(packetBuf)
+		if err != nil {
+			return 0, err
+		}
+		tuple, err := m.getTunnelTuple()
 		if err != nil {
 			return 0, err
 		}
@@ -192,6 +206,9 @@ func parseMatchingTunnelPayload(packet []byte, tuple tunnelTuple) ([]byte, bool,
 	}
 	udp = udp[:udpLen]
 
+	if binary.BigEndian.Uint16(udp[6:8]) == 0 {
+		return nil, false, errors.New("UDP checksum must not be zero in IPv6")
+	}
 	if udpChecksum(packet[8:24], packet[24:40], udp) != 0 {
 		return nil, false, errors.New("invalid UDP checksum")
 	}

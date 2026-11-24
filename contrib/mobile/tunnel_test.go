@@ -97,3 +97,23 @@ func TestUDPChecksumValidation(t *testing.T) {
 		t.Fatalf("expected checksum validation to return 0, got %x", got)
 	}
 }
+
+func TestParseMatchingTunnelPayloadRejectsZeroChecksum(t *testing.T) {
+	tuple := tunnelTuple{
+		localIP:    net.ParseIP("200:1111::1").To16(),
+		remoteIP:   net.ParseIP("200:2222::2").To16(),
+		localPort:  12345,
+		remotePort: 23456,
+	}
+	packet, err := buildIPv6UDPPacket(tuple.remoteIP, tuple.localIP, tuple.remotePort, tuple.localPort, []byte("test"), 1500)
+	if err != nil {
+		t.Fatalf("buildIPv6UDPPacket returned error: %v", err)
+	}
+	// Zero out UDP checksum field (illegal in IPv6 per RFC 8200).
+	packet[ipv6HeaderLen+6] = 0
+	packet[ipv6HeaderLen+7] = 0
+
+	if _, match, err := parseMatchingTunnelPayload(packet, tuple); err == nil || match {
+		t.Fatalf("expected zero checksum packet to be rejected, got match=%v err=%v", match, err)
+	}
+}
